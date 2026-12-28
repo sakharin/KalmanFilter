@@ -1,0 +1,229 @@
+# The Kalman filter
+
+A Kalman filter estimates the hidden state of a system from a motion model and
+noisy sensor readings. It runs recursively: each step it **predicts** where the
+state should be, then **updates** that prediction with the new measurement. It
+keeps only the current estimate and its uncertainty, so it is cheap enough for
+real-time and embedded loops.
+
+## System model
+
+At discrete time step *k*:
+
+$$\mathbf{x}_k = \mathbf{F}_k \mathbf{x}_{k-1} + \mathbf{B}_k \mathbf{u}_k + \mathbf{w}_k,\qquad \mathbf{w}_k \sim \mathcal{N}(0, \mathbf{Q}_k)$$
+
+$$\mathbf{z}_k = \mathbf{H}_k \mathbf{x}_k + \mathbf{v}_k,\qquad \mathbf{v}_k \sim \mathcal{N}(0, \mathbf{R}_k)$$
+
+| Symbol | Meaning | Shape |
+|---|---|---|
+| x | state | n |
+| P | state estimate covariance (uncertainty) | n × n |
+| F | state transition matrix | n × n |
+| B | control input matrix | n × l |
+| u | control input | l |
+| Q | process noise covariance | n × n |
+| z | measurement | m |
+| H | observation matrix (maps state to measurement) | m × n |
+| R | measurement noise covariance | m × m |
+
+## Algorithm
+
+**1. Initialise** the estimate x̂₀|₀ and covariance P₀|₀. If you have little
+idea of the initial state, make P₀ large.
+
+**2. Predict** (time update):
+
+$$\hat{\mathbf{x}}_{k|k-1} = \mathbf{F}_k \hat{\mathbf{x}}_{k-1|k-1} + \mathbf{B}_k \mathbf{u}_k$$
+
+$$\mathbf{P}_{k|k-1} = \mathbf{F}_k \mathbf{P}_{k-1|k-1} \mathbf{F}_k^T + \mathbf{Q}_k$$
+
+**3. Update** (measurement update):
+
+$$\mathbf{y}_k = \mathbf{z}_k - \mathbf{H}_k \hat{\mathbf{x}}_{k|k-1} \quad\text{(innovation)}$$
+
+$$\mathbf{S}_k = \mathbf{H}_k \mathbf{P}_{k|k-1} \mathbf{H}_k^T + \mathbf{R}_k \quad\text{(innovation covariance)}$$
+
+$$\mathbf{K}_k = \mathbf{P}_{k|k-1} \mathbf{H}_k^T \mathbf{S}_k^{-1} \quad\text{(Kalman gain)}$$
+
+$$\hat{\mathbf{x}}_{k|k} = \hat{\mathbf{x}}_{k|k-1} + \mathbf{K}_k \mathbf{y}_k$$
+
+$$\mathbf{P}_{k|k} = (\mathbf{I} - \mathbf{K}_k \mathbf{H}_k) \mathbf{P}_{k|k-1}$$
+
+The code computes the last line in the equivalent *Joseph form*,
+(I − KH) P (I − KH)ᵀ + K R Kᵀ. The short form loses precision through rounding
+when P is very large compared with R, as it is after a vague initial guess.
+
+## Intuition
+
+The gain K decides how far to move from the prediction towards the measurement.
+
+* Large **R** (noisy sensor) → small K → trust the model.
+* Large **Q** (unpredictable motion) → large K → trust the sensor.
+* Q = 0 says the model is exact. The gain then keeps shrinking and the filter
+  gradually stops listening to new data. If the real system can deviate from the
+  model at all, give it some Q.
+
+## Applications
+
+* Navigation: fusing GPS, inertial sensors and wheel odometry.
+* Radar and camera tracking of aircraft, vehicles and people.
+* Robotics: localisation and state feedback for control.
+* Sensor smoothing: scales, temperature, battery charge, fuel level.
+* Economics and finance: estimating trends hidden in noisy series.
+
+## Using `KalmanFilter`
+
+Install the dependencies with `pip install -r requirements.txt`. The class is
+in [`src/kalman_filter.py`](../src/kalman_filter.py); put `src` on the import
+path (for example `PYTHONPATH=src`).
+
+```text
+kf = KalmanFilter(F, H, Q, R, x0, P0, B=None)
+kf.predict(u=None, F=None, B=None, Q=None)   # returns x predicted
+kf.update(z, H=None, R=None)                 # returns x updated
+kf.x, kf.P                                   # estimate and covariance
+kf.y, kf.S, kf.K                             # from the last update
+```
+
+* Scalars are accepted wherever a size is 1.
+* The optional arguments of `predict` and `update` replace a matrix for that
+  step only.
+* A missing measurement: call `predict` and skip `update`.
+* Wrongly shaped input raises `ValueError`.
+
+## Examples, simple to complex
+
+Each block runs on its own.
+
+### 1. One constant value
+
+```python
+from kalman_filter import KalmanFilter
+
+kf = KalmanFilter(F=1, H=1, Q=0, R=0.64, x0=60, P0=100)
+for z in [70.6, 69.1, 70.3, 69.8, 70.4]:
+    kf.predict()
+    kf.update(z)
+    print(f"reading {z:.1f} -> estimate {kf.x[0]:.2f}, variance {kf.P[0, 0]:.3f}")
+```
+
+### 2. Position and velocity from position readings
+
+```python
+import numpy as np
+from kalman_filter import KalmanFilter
+
+dt = 1.0
+kf = KalmanFilter(
+    F=[[1, dt], [0, 1]],
+    H=[[1, 0]],  # only position is measured
+    Q=0.01 * np.eye(2),
+    R=4.0,
+    x0=[0, 0],
+    P0=100 * np.eye(2),
+)
+for z in [2.3, 3.8, 6.4, 7.9, 10.2, 11.8]:
+    kf.predict()
+    position, velocity = kf.update(z)
+    print(f"position {position:.2f}, velocity {velocity:.2f}")
+```
+
+### 3. Control input, irregular sampling and missing readings
+
+```python
+import numpy as np
+from kalman_filter import KalmanFilter
+
+
+def model(dt):
+    """State [position, velocity]; the control input is acceleration."""
+    F = np.array([[1, dt], [0, 1]])
+    B = np.array([[dt**2 / 2], [dt]])
+    return F, B
+
+
+F, B = model(1.0)
+kf = KalmanFilter(F=F, B=B, H=[[1, 0]], Q=0.1 * B @ B.T, R=9.0,
+                  x0=[0, 0], P0=10 * np.eye(2))
+
+# (time step, commanded acceleration, reading or None if the sensor dropped out)
+log = [(1.0, 2.0, 1.4), (0.5, 2.0, 2.0), (1.5, 0.0, None), (1.0, -1.0, 11.5)]
+for dt, u, z in log:
+    F, B = model(dt)
+    kf.predict(u=u, F=F, B=B, Q=0.1 * B @ B.T)
+    if z is not None:
+        kf.update(z)
+    print(f"x = {kf.x.round(2)}, position std = {np.sqrt(kf.P[0, 0]):.2f}")
+```
+
+### 4. Fusing two sensors in 2D
+
+```python
+import numpy as np
+from kalman_filter import KalmanFilter
+
+dt, axes = 0.1, 2
+# State [px, vx, py, vy]
+F = np.kron(np.eye(axes), [[1, dt], [0, 1]])
+G = np.kron(np.eye(axes), [[dt**2 / 2], [dt]])
+H_position = np.kron(np.eye(axes), [[1, 0]])
+H_velocity = np.kron(np.eye(axes), [[0, 1]])
+
+kf = KalmanFilter(F=F, H=H_position, Q=G @ G.T, R=25 * np.eye(axes),
+                  x0=np.zeros(4), P0=100 * np.eye(4))
+
+rng = np.random.default_rng(0)
+velocity = np.array([3.0, -1.0])
+for k in range(1, 201):
+    kf.predict()
+    # Fast, accurate velocity sensor every step
+    kf.update(velocity + rng.normal(0, 0.2, 2), H=H_velocity, R=0.04 * np.eye(2))
+    # Slow, noisy position fix every tenth step
+    if k % 10 == 0:
+        kf.update(velocity * k * dt + rng.normal(0, 5, 2))
+
+print("true     ", [60.0, 3.0, -20.0, -1.0])
+print("estimate ", kf.x.round(1))
+```
+
+## The scripts in `examples/`
+
+Run one with `python examples/<name>.py`, and add `--plot` to see graphs.
+
+| Script | State | Shows |
+|---|---|---|
+| `01_weight_tracking` | weight | estimating a constant |
+| `02_position_1d` | p | random walk |
+| `03_position_velocity_1d` | p, v | inferring velocity |
+| `04_position_velocity_acceleration_1d` | p, v, a | constant acceleration |
+| `05_process_noise_1d` | p, v, a | random jerk as process noise |
+| `06_process_noise_2d` | p, v, a × 2 | block matrices |
+| `07_process_noise_3d` | p, v, a × 3 | 3D tracking |
+| `08_control_input_1d` | p, v, a | control input and control noise |
+| `09_control_input_2d` | p, v, a × 2 | the same in 2D |
+| `10_control_input_3d` | p, v, a × 3 | the same in 3D |
+
+In scripts 08–10 the state already contains acceleration, so the control input
+is the commanded **jerk**. Noise on the command enters the filter through
+Q = Qw + B Σu Bᵀ, where Qw is the outside disturbance and Σu the actuator error
+covariance.
+
+## Tuning and checking
+
+* **R** can usually be measured: record the sensor while nothing moves and take
+  the variance.
+* **Q** is a judgement about how much the model can be wrong. Start small and
+  raise it if the estimate lags behind real changes.
+* A healthy filter has innovations `y` that average about zero, have covariance
+  about `S`, and show no pattern over time.
+
+## Beyond the linear filter
+
+For strongly nonlinear dynamics or sensors, use an Extended Kalman Filter
+(linearises with Jacobians), an Unscented Kalman Filter (sigma points) or a
+particle filter. This implementation covers the linear case only.
+
+## Further reading
+
+* [kalmanfilter.net](https://kalmanfilter.net/): Kalman filter explained through
+  examples.
