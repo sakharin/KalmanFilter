@@ -143,6 +143,66 @@ too small makes it cling to a wrong **x0** and converge slowly.
 Only position is measured, so **H** = [1, 0, 0]. **R** is the variance of the
 sensor noise: 5² = 25 m².
 
+### Qw1: outside disturbances in the control-input examples
+
+[`examples/08_control_input_1d.py`](../examples/08_control_input_1d.py) has two
+noise sources. The control input u is the commanded jerk, so **B** is the same
+vector as **G** above. `Qw1` is the covariance from **outside disturbances**
+(wind, bumps, drag) on one axis; actuator error is added separately.
+
+Unlike example 05, where one random jerk is held for the whole step, the
+disturbance here is a random jerk that **keeps fluctuating during the step**
+(continuous white noise). A kick with time τ left in the step affects position,
+velocity and acceleration at the end of the step by
+**g**(τ) = [τ²/2, τ, 1]ᵀ. Adding up all these independent kicks, with
+q = `DISTURBANCE_PSD`:
+
+$$\mathbf{Q}_{w1} = q \int_0^{\Delta t} \mathbf{g}(\tau)\,\mathbf{g}(\tau)^T d\tau = q \begin{bmatrix} \Delta t^5/20 & \Delta t^4/8 & \Delta t^3/6 \\ \Delta t^4/8 & \Delta t^3/3 & \Delta t^2/2 \\ \Delta t^3/6 & \Delta t^2/2 & \Delta t \end{bmatrix}$$
+
+The unit of q is m²/s⁵, and the acceleration variance it adds grows as
+q × time. Because q is defined per unit of time, changing Δt does not change the
+physical disturbance.
+
+The filter is given both sources:
+
+$$\mathbf{Q} = \mathbf{Q}_{w1} + \mathbf{B}\mathbf{B}^T \sigma_u^2$$
+
+With Δt = 0.5 s, q = 0.01 and σᵤ = 0.2 m/s³:
+
+| Source | During a step | Rank | Acceleration std per step |
+|---|---|---|---|
+| Disturbance (`Qw1`) | keeps fluctuating | 3 | 0.071 m/s² |
+| Actuator error | constant, like the command | 1 | 0.100 m/s² |
+| Both | | 3 | 0.122 m/s² |
+
+The variances add, not the standard deviations.
+
+```python
+import numpy as np
+
+dt, q, control_std = 0.5, 0.01, 0.2
+Qw1 = q * np.array(
+    [
+        [dt**5 / 20, dt**4 / 8, dt**3 / 6],
+        [dt**4 / 8, dt**3 / 3, dt**2 / 2],
+        [dt**3 / 6, dt**2 / 2, dt],
+    ]
+)
+B = np.array([[dt**3 / 6], [dt**2 / 2], [dt]])
+Q = Qw1 + B @ B.T * control_std**2
+
+stds = np.sqrt([Qw1[2, 2], B[2, 0] ** 2 * control_std**2, Q[2, 2]])
+print(Qw1.round(6))
+print("acceleration std:", stds.round(3))  # disturbance, actuator, both
+assert np.allclose(stds.round(3), [0.071, 0.1, 0.122])
+assert np.linalg.matrix_rank(Qw1) == 3
+```
+
+The continuous model is a modelling choice that keeps the two sources distinct.
+If your disturbance is roughly constant over each step, use
+`B @ B.T * sigma**2` for it, as example 05 does, and change both the simulation
+and the filter.
+
 ### More than one axis
 
 If the axes are independent, repeat each 1D matrix along the diagonal:
