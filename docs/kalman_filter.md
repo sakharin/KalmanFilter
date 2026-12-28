@@ -71,6 +71,83 @@ The gain K decides how far to move from the prediction towards the measurement.
 * Sensor smoothing: scales, temperature, battery charge, fuel level.
 * Economics and finance: estimating trends hidden in noisy series.
 
+## Building the matrices
+
+This walks through [`examples/05_process_noise_1d.py`](../examples/05_process_noise_1d.py),
+with state **x** = [position, velocity, acceleration] and time step Δt = 0.5 s.
+Everything follows from one assumption: over each step the acceleration changes
+at a constant random rate, the *jerk* j ~ N(0, σ²ⱼ), independent between steps.
+
+### F: how the state moves on its own
+
+Constant-acceleration kinematics give one equation per state:
+
+$$p_k = p + v\,\Delta t + \tfrac{1}{2} a\,\Delta t^2,\qquad v_k = v + a\,\Delta t,\qquad a_k = a$$
+
+$$\mathbf{F} = \begin{bmatrix} 1 & \Delta t & \Delta t^2/2 \\ 0 & 1 & \Delta t \\ 0 & 0 & 1 \end{bmatrix}$$
+
+The last row predicts an unchanged acceleration because the random jerk averages
+zero.
+
+### G: how one jerk affects the state
+
+Integrating a constant jerk j over one step changes the acceleration by jΔt, the
+velocity by jΔt²/2 and the position by jΔt³/6. So the process noise is
+**w** = **G** j with
+
+$$\mathbf{G} = \begin{bmatrix} \Delta t^3/6 \\ \Delta t^2/2 \\ \Delta t \end{bmatrix}$$
+
+### Q: how uncertain each prediction is
+
+**Q** is the covariance of **w**. **G** is fixed and only j is random:
+
+$$\mathbf{Q} = E[\mathbf{w}\mathbf{w}^T] = \mathbf{G}\,E[j^2]\,\mathbf{G}^T = \mathbf{G}\mathbf{G}^T \sigma_j^2$$
+
+* The off-diagonal terms are not zero, because one jerk pushes position,
+  velocity and acceleration the same way.
+* **Q** has rank 1, because there is only one random source per step. That is
+  expected.
+
+```python
+import numpy as np
+
+dt, jerk_std = 0.5, 0.3
+G = np.array([dt**3 / 6, dt**2 / 2, dt])
+Q = np.outer(G, G) * jerk_std**2
+
+print(Q.round(6))
+print("std added per step:", np.sqrt(np.diag(Q)).round(4))  # p, v, a
+assert np.linalg.matrix_rank(Q) == 1
+```
+
+With real data you do not know σⱼ. Raise it if the estimate lags behind real
+manoeuvres, and lower it if the estimate is too jittery.
+
+### x0 and P0: the first guess and how far to trust it
+
+**x0** is the initial estimate and **P0** is its covariance, so each diagonal
+entry is the square of how far off you think that guess could be. The example
+uses x0 = [0, 0, 0] and P0 = diag(25, 25, 4): standard deviations of 5 m, 5 m/s
+and 2 m/s². These are judgement calls, not derived values. The true start is
+[0, 2, 0], so the velocity error of 2 m/s is well within what **P0** allows.
+
+The off-diagonal zeros assume no link between the initial errors. The filter
+builds up those links through **F**, which is how it learns velocity and
+acceleration from position readings alone.
+
+A large **P0** makes the filter lean on the first measurements. A **P0** that is
+too small makes it cling to a wrong **x0** and converge slowly.
+
+### H and R: the sensor
+
+Only position is measured, so **H** = [1, 0, 0]. **R** is the variance of the
+sensor noise: 5² = 25 m².
+
+### More than one axis
+
+If the axes are independent, repeat each 1D matrix along the diagonal:
+`np.kron(np.eye(axes), M)`.
+
 ## Using `KalmanFilter`
 
 Install the dependencies with `pip install -r requirements.txt`. The class is
