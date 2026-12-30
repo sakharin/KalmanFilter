@@ -20,6 +20,8 @@ SCRIPTS = {
     "08_control_input_1d": (3, 1),
     "09_control_input_2d": (6, 2),
     "10_control_input_3d": (9, 3),
+    "11_projectile_2d": (6, 2),
+    "12_projectile_3d": (9, 3),
 }
 
 
@@ -59,6 +61,18 @@ def test_estimate_is_closer_to_truth_than_the_sensor(name):
         truth = result["truth"][:, columns]
         filtered = rmse(result["estimates"][:, columns], truth)
         raw = rmse(result["measurements"], truth)
+        assert filtered < raw, f"seed {seed}: {filtered:.3f} >= {raw:.3f}"
+
+
+@pytest.mark.parametrize("name", ["11_projectile_2d", "12_projectile_3d"])
+def test_projectile_estimate_beats_the_sensor_from_launch(name):
+    """The initial guess is far from the launch velocity and gravity."""
+    run = load(name).run
+    for seed in range(10):
+        result = run(seed=seed)
+        truth = result["truth"][:20, ::3]
+        filtered = rmse(result["estimates"][:20, ::3], truth)
+        raw = rmse(result["measurements"][:20], truth)
         assert filtered < raw, f"seed {seed}: {filtered:.3f} >= {raw:.3f}"
 
 
