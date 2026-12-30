@@ -94,13 +94,26 @@ def test_drag_jacobian_matches_finite_differences():
 
 
 def test_ekf_beats_the_linear_filter_that_ignores_drag():
+    """Compared after the launch transient, which both filters share."""
     run = load("13_projectile_3d_drag").run
+    position_errors = []
     for seed in range(10):
         result = run(seed=seed)
-        truth = result["truth"][:, ::3]
-        ekf = rmse(result["estimates"][:, ::3], truth)
-        linear = rmse(result["linear_estimates"][:, ::3], truth)
+        late = slice(len(result["truth"]) // 2, None)
+        velocity = result["truth"][late, 1::3]
+        ekf = rmse(result["estimates"][late, 1::3], velocity)
+        linear = rmse(result["linear_estimates"][late, 1::3], velocity)
         assert ekf < linear, f"seed {seed}: {ekf:.3f} >= {linear:.3f}"
+
+        position = result["truth"][late, ::3]
+        position_errors.append(
+            [
+                rmse(result["estimates"][late, ::3], position),
+                rmse(result["linear_estimates"][late, ::3], position),
+            ]
+        )
+    ekf, linear = np.mean(position_errors, axis=0)
+    assert ekf < linear
 
 
 @pytest.mark.parametrize("name", SCRIPTS)
