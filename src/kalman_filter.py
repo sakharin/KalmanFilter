@@ -55,15 +55,19 @@ class KalmanFilter:
     """
 
     def __init__(self, F, H, Q, R, x0, P0, B=None):
-        self.x = _vector(x0, "x0", None)
+        self._init_estimate(x0, P0, Q)
         n = self.x.size
         self.F = _matrix(F, "F", (n, n))
         self.H = _matrix(H, "H", (None, n))
         m = self.H.shape[0]
-        self.Q = _matrix(Q, "Q", (n, n))
         self.R = _matrix(R, "R", (m, m))
-        self.P = _matrix(P0, "P0", (n, n))
         self.B = None if B is None else _matrix(B, "B", (n, None))
+
+    def _init_estimate(self, x0, P0, Q):
+        self.x = _vector(x0, "x0", None)
+        n = self.x.size
+        self.P = _matrix(P0, "P0", (n, n))
+        self.Q = _matrix(Q, "Q", (n, n))
         self.y = self.S = self.K = None
 
     def predict(self, u=None, F=None, B=None, Q=None):
@@ -84,6 +88,10 @@ class KalmanFilter:
                 raise ValueError("u was given but the filter has no B matrix")
             x = x + B @ _vector(u, "u", B.shape[1])
 
+        return self._project(x, F, Q)
+
+    def _project(self, x, F, Q):
+        """Store the predicted state and propagate the covariance through F."""
         self.x = x
         self.P = F @ self.P @ F.T + Q
         return self.x.copy()
@@ -101,7 +109,12 @@ class KalmanFilter:
         R = self.R if R is None else _matrix(R, "R", (m, m))
         z = _vector(z, "z", m)
 
-        self.y = z - H @ self.x
+        return self._correct(z - H @ self.x, H, R)
+
+    def _correct(self, y, H, R):
+        """Blend the innovation y into the predicted state."""
+        n = self.x.size
+        self.y = y
         self.S = H @ self.P @ H.T + R
         # K = P H^T S^-1, solved without forming the inverse (S is symmetric)
         self.K = np.linalg.solve(self.S, H @ self.P).T
