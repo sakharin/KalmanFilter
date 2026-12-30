@@ -339,6 +339,8 @@ Run one with `python examples/<name>.py`, and add `--plot` to see graphs.
 | `08_control_input_1d` | p, v, a | control input and control noise |
 | `09_control_input_2d` | p, v, a × 2 | the same in 2D |
 | `10_control_input_3d` | p, v, a × 3 | the same in 3D |
+| `11_projectile_2d` | p, v, a × 2 | estimating unknown gravity; a wide P0 |
+| `12_projectile_3d` | p, v, a × 3 | the same in 3D |
 
 In scripts 08–10 the state already contains acceleration, so the control input
 is the commanded **jerk**. Noise on the command enters the filter through

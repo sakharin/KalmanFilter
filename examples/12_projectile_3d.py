@@ -1,9 +1,13 @@
 """3D projectile tracking.
 
-State x = [px, vx, ax, py, vy, ay].
+State x = [px, vx, ax, py, vy, ay, pz, vz, az].
 
-The axes are independent. x and y-axis is horizontal and z-axis is vertical
-with unknown gravity.
+The x- and y-axes are horizontal and the z-axis is vertical. The filter is not told gravity: it estimates it as
+the vertical acceleration. It starts from zero, so P0 must be wide enough to
+cover the unknown launch velocity and gravity.
+
+The axes are independent, so every matrix is the 1D matrix repeated in blocks
+along the diagonal, which np.kron(np.eye(AXES), M) builds.
 
 Usage: python 12_projectile_3d.py [--plot]
 """
@@ -41,10 +45,10 @@ def run(seed=42):
     kf = KalmanFilter(
         F=F,
         H=H,
-        Q=np.eye(AXES * 3) * 0.1**2,
+        Q=np.eye(AXES * 3) * 0.1**2,  # small allowance for model error
         R=np.eye(AXES) * SENSOR_STD**2,
         x0=np.zeros(3 * AXES),
-        P0=np.kron(np.eye(AXES), np.diag([25.0, 25.0, 4.0])),
+        P0=np.kron(np.eye(AXES), np.diag([25.0, 100.0**2, 10.0**2])),
     )
 
     estimates = np.empty_like(truth)
@@ -52,11 +56,7 @@ def run(seed=42):
         kf.predict()
         estimates[k] = kf.update(z)
 
-    return {
-        "truth": truth,
-        "measurements": measurements,
-        "estimates": estimates,
-    }
+    return {"truth": truth, "measurements": measurements, "estimates": estimates}
 
 
 def plot(result):
@@ -83,8 +83,6 @@ if __name__ == "__main__":
         ("estimates", result["estimates"][:, ::3]),
     ):
         distance = np.linalg.norm(position - truth, axis=1)
-        print(
-            f"{name:>12} position RMSE: {np.sqrt(np.mean(distance**2)):.3f} m"
-        )
+        print(f"{name:>12} position RMSE: {np.sqrt(np.mean(distance**2)):.3f} m")
     if "--plot" in sys.argv:
         plot(result)
