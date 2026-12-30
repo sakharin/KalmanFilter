@@ -1,11 +1,12 @@
-"""General purpose linear Kalman filter.
+"""General purpose linear and extended Kalman filters.
 
 System model at discrete time step k::
 
     x_k = F_k x_{k-1} + B_k u_k + w_k,    w_k ~ N(0, Q_k)
     z_k = H_k x_k + v_k,                  v_k ~ N(0, R_k)
 
-The filter keeps only the state estimate ``x`` and its covariance ``P``.
+``KalmanFilter`` handles this linear model. ``ExtendedKalmanFilter`` handles
+nonlinear ones. Both keep only the state estimate ``x`` and its covariance ``P``.
 """
 
 import numpy as np
@@ -126,3 +127,70 @@ class KalmanFilter:
         # Rounding slowly breaks symmetry; restore it
         self.P = (P + P.T) / 2
         return self.x.copy()
+
+
+class ExtendedKalmanFilter(KalmanFilter):
+    """Kalman filter for nonlinear models, linearised at each step.
+
+    System model::
+
+        x_k = f(x_{k-1}, u_k) + w_k
+        z_k = h(x_k) + v_k
+
+    The state is predicted with ``f`` and the measurement with ``h``. The
+    covariance uses their Jacobians in place of F and H.
+
+    Parameters
+    ----------
+    f : callable ``f(x, u) -> (n,)``. ``u`` is ``None`` if there is no control.
+    F_jacobian : callable ``F_jacobian(x, u) -> (n, n)``, the derivative of
+        ``f`` with respect to ``x``.
+    Q, R, x0, P0 : as for ``KalmanFilter``.
+    H : (m, n) observation matrix, for a linear measurement.
+    h, H_jacobian : callables ``h(x) -> (m,)`` and ``H_jacobian(x) -> (m, n)``,
+        for a nonlinear measurement. Give either ``H`` or both of these.
+
+    Innovations are plain differences ``z - h(x)``, so angle measurements that
+    wrap around at +-pi are not handled.
+    """
+
+    def __init__(
+        self, f, F_jacobian, Q, R, x0, P0, H=None, h=None, H_jacobian=None
+    ):
+        linear = H is not None and h is None and H_jacobian is None
+        nonlinear = H is None and h is not None and H_jacobian is not None
+        if not (linear or nonlinear):
+            raise ValueError("give either H, or both h and H_jacobian")
+
+        self._init_estimate(x0, P0, Q)
+        n = self.x.size
+        self.f, self.F_jacobian = f, F_jacobian
+        self.h, self.H_jacobian = h, H_jacobian
+        self.H = None if H is None else _matrix(H, "H", (None, n))
+        m = None if H is None else self.H.shape[0]
+        self.R = _matrix(R, "R", (m, m))
+        if self.R.shape[0] != self.R.shape[1]:
+            raise ValueError(f"R must be square, got {self.R.shape}")
+
+    def predict(self, u=None, Q=None):
+        """Time update. Returns the predicted state x_{k|k-1}."""
+        n = self.x.size
+        Q = self.Q if Q is None else _matrix(Q, "Q", (n, n))
+        # Linearise at the previous estimate, before it is replaced
+        F = _matrix(self.F_jacobian(self.x.copy(), u), "F_jacobian", (n, n))
+        x = _vector(self.f(self.x.copy(), u), "f(x, u)", n)
+        return self._project(x, F, Q)
+
+    def update(self, z, R=None):
+        """Measurement update. Returns the updated state x_{k|k}."""
+        n = self.x.size
+        m = self.R.shape[0]
+        R = self.R if R is None else _matrix(R, "R", (m, m))
+        z = _vector(z, "z", m)
+
+        if self.H is None:
+            H = _matrix(self.H_jacobian(self.x.copy()), "H_jacobian", (m, n))
+            expected = _vector(self.h(self.x.copy()), "h(x)", m)
+        else:
+            H, expected = self.H, self.H @ self.x
+        return self._correct(z - expected, H, R)
