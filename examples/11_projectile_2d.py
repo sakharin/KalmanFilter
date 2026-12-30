@@ -1,0 +1,89 @@
+"""2D projectile tracking.
+
+State x = [px, vx, ax, py, vy, ay].
+
+The axes are independent. x-axis is horizontal and y-axis is vertical
+with unknown gravity.
+
+Usage: python 11_projectile_2d.py [--plot]
+"""
+
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from kalman_filter import KalmanFilter
+
+AXES = 2
+DT = 0.1  # s
+STEPS = 150
+GRAVITY = 9.81  # m/s^2
+SENSOR_STD = 5.0  # m
+INITIAL_VELOCITY = [25.0, 76.0]  # m/s
+
+
+def run(seed=42):
+    rng = np.random.default_rng(seed)
+    F1 = np.array([[1, DT, DT**2 / 2], [0, 1, DT], [0, 0, 1]])
+    F = np.kron(np.eye(AXES), F1)
+    H = np.kron(np.eye(AXES), [[1, 0, 0]])
+
+    truth = np.empty((STEPS, 3 * AXES))
+    state = np.array([0, 0, 0, 0, 0, -GRAVITY])
+    state[1::3] = INITIAL_VELOCITY
+    for k in range(STEPS):
+        state = F @ state
+        truth[k] = state
+    measurements = truth @ H.T + rng.normal(0, SENSOR_STD, size=(STEPS, AXES))
+
+    kf = KalmanFilter(
+        F=F,
+        H=H,
+        Q=np.eye(AXES * 3) * 0.1**2,
+        R=np.eye(AXES) * SENSOR_STD**2,
+        x0=np.zeros(3 * AXES),
+        P0=np.kron(np.eye(AXES), np.diag([25.0, 25.0, 4.0])),
+    )
+
+    estimates = np.empty_like(truth)
+    for k, z in enumerate(measurements):
+        kf.predict()
+        estimates[k] = kf.update(z)
+
+    return {
+        "truth": truth,
+        "measurements": measurements,
+        "estimates": estimates,
+    }
+
+
+def plot(result):
+    import matplotlib.pyplot as plt
+
+    ax = plt.figure().add_subplot()
+    ax.plot(*result["measurements"].T, ".", label="measurement")
+    # Each axis holds three states, so every third column is a position
+    ax.plot(*result["truth"][:, ::3].T, label="truth")
+    ax.plot(*result["estimates"][:, ::3].T, label="estimate")
+    ax.set_xlabel("x (m)")
+    ax.set_ylabel("y (m)")
+    ax.set_title("2D projectile tracking")
+    ax.legend()
+    plt.show()
+
+
+if __name__ == "__main__":
+    result = run()
+    truth = result["truth"][:, ::3]
+    for name, position in (
+        ("measurements", result["measurements"]),
+        ("estimates", result["estimates"][:, ::3]),
+    ):
+        distance = np.linalg.norm(position - truth, axis=1)
+        print(
+            f"{name:>12} position RMSE: {np.sqrt(np.mean(distance**2)):.3f} m"
+        )
+    if "--plot" in sys.argv:
+        plot(result)
