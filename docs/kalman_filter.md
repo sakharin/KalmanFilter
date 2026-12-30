@@ -341,6 +341,7 @@ Run one with `python examples/<name>.py`, and add `--plot` to see graphs.
 | `10_control_input_3d` | p, v, a × 3 | the same in 3D |
 | `11_projectile_2d` | p, v, a × 2 | estimating unknown gravity; a wide P0 |
 | `12_projectile_3d` | p, v, a × 3 | the same in 3D |
+| `13_projectile_3d_drag` | p, v, a × 3 | air resistance with the EKF |
 
 In scripts 08–10 the state already contains acceleration, so the control input
 is the commanded **jerk**. Noise on the command enters the filter through
@@ -356,11 +357,57 @@ covariance.
 * A healthy filter has innovations `y` that average about zero, have covariance
   about `S`, and show no pattern over time.
 
-## Beyond the linear filter
+## Nonlinear models: the extended Kalman filter
 
-For strongly nonlinear dynamics or sensors, use an Extended Kalman Filter
-(linearises with Jacobians), an Unscented Kalman Filter (sigma points) or a
-particle filter. This implementation covers the linear case only.
+When the motion or the sensor is nonlinear,
+
+$$\mathbf{x}_k = f(\mathbf{x}_{k-1}, \mathbf{u}_k) + \mathbf{w}_k,\qquad \mathbf{z}_k = h(\mathbf{x}_k) + \mathbf{v}_k$$
+
+the Extended Kalman Filter (EKF) predicts the state with f and the measurement
+with h, and uses their Jacobians (matrices of partial derivatives) wherever the
+linear filter uses F and H. The gain and covariance equations are unchanged, so
+`ExtendedKalmanFilter` inherits them from `KalmanFilter`.
+
+```text
+ekf = ExtendedKalmanFilter(f, F_jacobian, Q, R, x0, P0, H=None, h=None, H_jacobian=None)
+ekf.predict(u=None, Q=None)   # f(x, u) and F_jacobian(x, u)
+ekf.update(z, R=None)         # h(x) and H_jacobian(x), or H
+```
+
+Give `H` for a linear sensor, or both `h` and `H_jacobian` for a nonlinear one.
+For example, estimating a position from the measured distance to a point 3 m to
+the side of its path:
+
+```python
+import numpy as np
+from kalman_filter import ExtendedKalmanFilter
+
+ekf = ExtendedKalmanFilter(
+    f=lambda x, u: x + 1.0,  # moves 1 m per step
+    F_jacobian=lambda x, u: np.eye(1),
+    h=lambda x: np.sqrt(x**2 + 9),
+    H_jacobian=lambda x: x / np.sqrt(x**2 + 9),
+    Q=0.01, R=0.04, x0=2, P0=4,
+)
+
+rng = np.random.default_rng(0)
+for position in np.arange(5.0, 25.0):
+    ekf.predict()
+    ekf.update(np.hypot(position, 3) + rng.normal(0, 0.2))
+
+print(f"true {position:.2f}, estimate {ekf.x[0]:.2f}")
+assert abs(ekf.x[0] - position) < 0.5
+```
+
+[`examples/13_projectile_3d_drag.py`](../examples/13_projectile_3d_drag.py)
+tracks a projectile with air resistance, where the acceleration depends on
+|v| v.
+
+The EKF is only an approximation. It can diverge if the initial estimate is far
+off or the model curves sharply within the uncertainty. For strongly nonlinear
+problems consider an Unscented Kalman Filter (sigma points) or a particle filter.
+Measurements that wrap around, such as angles, need their innovation wrapped,
+which this class does not do.
 
 ## Further reading
 
