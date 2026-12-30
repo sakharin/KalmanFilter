@@ -22,6 +22,7 @@ SCRIPTS = {
     "10_control_input_3d": (9, 3),
     "11_projectile_2d": (6, 2),
     "12_projectile_3d": (9, 3),
+    "13_projectile_3d_drag": (9, 3),
 }
 
 
@@ -64,7 +65,7 @@ def test_estimate_is_closer_to_truth_than_the_sensor(name):
         assert filtered < raw, f"seed {seed}: {filtered:.3f} >= {raw:.3f}"
 
 
-@pytest.mark.parametrize("name", ["11_projectile_2d", "12_projectile_3d"])
+@pytest.mark.parametrize("name", ["11_projectile_2d", "12_projectile_3d", "13_projectile_3d_drag"])
 def test_projectile_estimate_beats_the_sensor_from_launch(name):
     """The initial guess is far from the launch velocity and gravity."""
     run = load(name).run
@@ -74,6 +75,32 @@ def test_projectile_estimate_beats_the_sensor_from_launch(name):
         filtered = rmse(result["estimates"][:20, ::3], truth)
         raw = rmse(result["measurements"][:20], truth)
         assert filtered < raw, f"seed {seed}: {filtered:.3f} >= {raw:.3f}"
+
+
+def test_drag_jacobian_matches_finite_differences():
+    example = load("13_projectile_3d_drag")
+    # Moving, and at rest where |v| v needs care
+    moving = np.array([1, 25, 0, 2, -12, 0, 3, 76, -9.81], dtype=float)
+    for x in (moving, np.zeros(9)):
+        numerical = np.column_stack(
+            [
+                (example.f(x + step, None) - example.f(x - step, None)) / 2e-6
+                for step in 1e-6 * np.eye(9)
+            ]
+        )
+        np.testing.assert_allclose(
+            example.F_jacobian(x, None), numerical, atol=1e-6
+        )
+
+
+def test_ekf_beats_the_linear_filter_that_ignores_drag():
+    run = load("13_projectile_3d_drag").run
+    for seed in range(10):
+        result = run(seed=seed)
+        truth = result["truth"][:, ::3]
+        ekf = rmse(result["estimates"][:, ::3], truth)
+        linear = rmse(result["linear_estimates"][:, ::3], truth)
+        assert ekf < linear, f"seed {seed}: {ekf:.3f} >= {linear:.3f}"
 
 
 @pytest.mark.parametrize("name", SCRIPTS)
